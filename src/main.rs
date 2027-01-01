@@ -10,7 +10,7 @@ mod config;
 mod example;
 mod output;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Parser;
 use rayon::prelude::*;
 use std::io;

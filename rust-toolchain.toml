@@ -1,0 +1,8 @@
+# Pin the toolchain rustup uses for this repo so local development
+# matches CI (`.github/workflows/*.yml` install `dtolnay/rust-toolchain@stable`
+# with the clippy and rustfmt components). The MSRV itself is declared in
+# Cargo.toml (`rust-version`).
+
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt", "rust-analyzer"]

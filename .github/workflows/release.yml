@@ -20,7 +20,7 @@ jobs:
             use_cross: true
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -50,7 +50,7 @@ jobs:
           cd target/${{ matrix.target }}/release
           tar czf ../../../parasift-${{ steps.version.outputs.version }}-${{ matrix.target }}.tar.gz parasift
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: parasift-${{ matrix.target }}
           path: parasift-*.tar.gz
@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -73,7 +73,7 @@ jobs:
           mv ../checksums.txt .
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
           generate_release_notes: true
