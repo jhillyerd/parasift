@@ -41,7 +41,8 @@ See [`SPEC.md`](SPEC.md) for the full contract.
 
 Prebuilt binaries are available on the [releases
 page](https://github.com/jhillyerd/parasift/releases). You can also build from
-source with the stable Rust toolchain:
+source with a stable Rust toolchain (1.85 or newer). TLS uses rustls, so no
+system OpenSSL is needed, but a C compiler is required:
 
 ```sh
 cargo build --release

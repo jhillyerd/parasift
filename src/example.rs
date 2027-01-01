@@ -1,7 +1,7 @@
 //! Schema-driven example generation (SPEC §7).
 
-use anyhow::{bail, Result};
-use serde_json::{json, Map, Value};
+use anyhow::{Result, bail};
+use serde_json::{Map, Value, json};
 
 /// Generate an example output for the given JSON Schema.
 ///
@@ -95,7 +95,7 @@ pub fn collect_errors(
 ) -> std::result::Result<(), Vec<String>> {
     let mut errs = Vec::new();
     for e in validator.iter_errors(instance) {
-        let path = e.instance_path.to_string();
+        let path = e.instance_path().to_string();
         let path = if path.is_empty() {
             "/".to_string()
         } else {
@@ -103,11 +103,7 @@ pub fn collect_errors(
         };
         errs.push(format!("{path} {}", e));
     }
-    if errs.is_empty() {
-        Ok(())
-    } else {
-        Err(errs)
-    }
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
 #[cfg(test)]

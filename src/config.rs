@@ -1,6 +1,6 @@
 //! Load and validate the `parasift` YAML config file (SPEC §4).
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -27,13 +27,13 @@ pub fn load(path: &Path) -> Result<Config> {
 pub fn parse(text: &str) -> Result<Config> {
     // Parse YAML into a generic map first so we can (a) reject unknown keys
     // and (b) convert the `schema` sub-tree into a `serde_json::Value`.
-    let raw: serde_yaml::Value = serde_yaml::from_str(text).context("failed to parse YAML")?;
-    let map: BTreeMap<String, serde_yaml::Value> = match raw {
-        serde_yaml::Value::Mapping(m) => {
+    let raw: yaml_serde::Value = yaml_serde::from_str(text).context("failed to parse YAML")?;
+    let map: BTreeMap<String, yaml_serde::Value> = match raw {
+        yaml_serde::Value::Mapping(m) => {
             let mut out = BTreeMap::new();
             for (k, v) in m {
                 let key = match k {
-                    serde_yaml::Value::String(s) => s,
+                    yaml_serde::Value::String(s) => s,
                     other => bail!("top-level keys must be strings, got {:?}", other),
                 };
                 out.insert(key, v);
@@ -56,7 +56,7 @@ pub fn parse(text: &str) -> Result<Config> {
 
     // instructions: required string.
     let instructions = match map.get("instructions") {
-        Some(serde_yaml::Value::String(s)) => s.clone(),
+        Some(yaml_serde::Value::String(s)) => s.clone(),
         Some(_) => bail!("'instructions' must be a string"),
         None => bail!("missing required config key: 'instructions'"),
     };
@@ -73,7 +73,7 @@ pub fn parse(text: &str) -> Result<Config> {
 
     // max_retries: optional integer >= 0, default 2.
     let max_retries = match map.get("max_retries") {
-        Some(serde_yaml::Value::Number(n)) => {
+        Some(yaml_serde::Value::Number(n)) => {
             let as_i64 = n
                 .as_i64()
                 .ok_or_else(|| anyhow!("'max_retries' must be an integer"))?;
@@ -82,7 +82,7 @@ pub fn parse(text: &str) -> Result<Config> {
             }
             as_i64 as u32
         }
-        Some(serde_yaml::Value::Null) | None => 2,
+        Some(yaml_serde::Value::Null) | None => 2,
         Some(_) => bail!("'max_retries' must be an integer"),
     };
 

@@ -1,10 +1,11 @@
 //! OpenAI-compatible chat completions client (SPEC §3).
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::{Duration, SystemTime};
 use tracing::warn;
+use ureq::tls::{RootCerts, TlsConfig};
 
 /// Total HTTP attempts for transient (transport / 5xx / 429) failures:
 /// one initial request plus up to this many retries. Distinct from the
@@ -73,17 +74,35 @@ impl ChatClient {
         // stay busy, so we just need enough warm connections to cover the
         // churn when a few workers finish at once.
         let idle_pool = ((concurrency as f64 * 0.2).ceil() as usize).max(1);
-        let agent = ureq::AgentBuilder::new()
+        let config = ureq::Agent::config_builder()
             .max_idle_connections(idle_pool)
             .max_idle_connections_per_host(idle_pool)
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(300))
-            .timeout_write(Duration::from_secs(60))
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_per_read(Some(Duration::from_secs(300)))
+            .timeout_per_write(Some(Duration::from_secs(60)))
+            // ureq 3 honours HTTP(S)_PROXY from the environment by default;
+            // ureq 2 did not. Keep the old behaviour so a stray corporate
+            // proxy can't intercept requests aimed at a local inference
+            // server.
+            .proxy(None)
+            // ureq 2's `tls` feature used native-tls, i.e. the OS trust
+            // store. ureq 3 defaults to rustls with only the bundled
+            // WebPki roots; use the platform verifier so endpoints with
+            // privately issued CAs keep working.
+            .tls_config(
+                TlsConfig::builder()
+                    .root_certs(RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            // Deliver 4xx/5xx as `Ok` responses so we can read the body
+            // (the default `Error::StatusCode` discards it) and include
+            // the server's error payload in the message we show the user.
+            .http_status_as_error(false)
             .build();
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.map(str::to_owned),
-            agent,
+            agent: config.into(),
         }
     }
 
@@ -104,7 +123,11 @@ impl ChatClient {
 
         let mut last_err: Option<anyhow::Error> = None;
         for attempt in 0..MAX_TRANSPORT_ATTEMPTS {
-            match self.chat_once(&url, &body) {
+            // Bound to a local rather than matched directly so the result
+            // temporary is not the loop body's tail expression (its drop
+            // order relative to `last_err` differs between editions).
+            let outcome = self.chat_once(&url, &body);
+            match outcome {
                 Ok(content) => return Ok(content),
                 Err(AttemptError::Fatal(e)) => return Err(e),
                 Err(AttemptError::Retryable { error, retry_after }) => {
@@ -148,48 +171,51 @@ impl ChatClient {
             choices: Vec<Choice>,
         }
 
-        let mut req = self.agent.post(url).set("Content-Type", "application/json");
+        let mut req = self
+            .agent
+            .post(url)
+            .header("Content-Type", "application/json");
         if let Some(key) = &self.api_key {
-            req = req.set("Authorization", &format!("Bearer {key}"));
+            req = req.header("Authorization", format!("Bearer {key}"));
         }
 
         let resp = match req.send_json(body.clone()) {
             Ok(r) => r,
-            Err(ureq::Error::Status(code, resp)) => {
-                // Read Retry-After before we consume the response body.
-                let retry_after = parse_retry_after(resp.header("Retry-After"));
-                let body_text = resp.into_string().unwrap_or_default();
-                let err = anyhow!("inference server returned HTTP {code}: {body_text}");
-                return if is_retryable_status(code) {
-                    Err(AttemptError::Retryable {
-                        error: err,
-                        retry_after,
-                    })
-                } else {
-                    Err(AttemptError::Fatal(err))
-                };
-            }
-            Err(ureq::Error::Transport(t)) => {
-                // Connection-level / timeout / TLS failures: always retryable.
-                // The server may simply be busy or the TCP connection stale.
+            Err(e) => {
+                // Connection-level / timeout / TLS / DNS failures: always
+                // retryable. The server may simply be busy or the TCP
+                // connection stale. HTTP error statuses never land here
+                // because the agent is built with `http_status_as_error(false)`.
                 return Err(AttemptError::Retryable {
-                    error: anyhow!("request to {url} failed: {t}"),
+                    error: anyhow!("request to {url} failed: {e}"),
                     retry_after: None,
                 });
             }
         };
 
-        // Defensive: ureq should only return Ok for 2xx, but double-check
-        // so a future config change doesn't silently send us garbage.
-        let status = resp.status();
+        let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            let text = resp.into_string().unwrap_or_default();
-            return Err(AttemptError::Fatal(anyhow!(
-                "inference server returned HTTP {status}: {text}"
-            )));
+            // Read Retry-After before we consume the response body.
+            let retry_after = parse_retry_after(
+                resp.headers()
+                    .get("Retry-After")
+                    .and_then(|v| v.to_str().ok()),
+            );
+            let body_text = resp.into_body().read_to_string().unwrap_or_default();
+            let err = anyhow!("inference server returned HTTP {status}: {body_text}");
+            return if is_retryable_status(status) {
+                Err(AttemptError::Retryable {
+                    error: err,
+                    retry_after,
+                })
+            } else {
+                Err(AttemptError::Fatal(err))
+            };
         }
 
-        let parsed: ChatResponse = match resp.into_json() {
+        // Malformed-but-2xx responses are treated as fatal (no point
+        // retrying a server that returns garbage).
+        let parsed: ChatResponse = match resp.into_body().read_json() {
             Ok(p) => p,
             Err(e) => {
                 return Err(AttemptError::Fatal(
