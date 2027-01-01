@@ -57,4 +57,6 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.toolchain }}
 
       - name: cargo check (MSRV)
-        run: cargo check --all-targets --locked
+        # `+toolchain` outranks rust-toolchain.toml (which pins `stable`);
+        # without it this step would silently check stable instead.
+        run: cargo +${{ steps.msrv.outputs.toolchain }} check --all-targets --locked
